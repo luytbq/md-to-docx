@@ -214,3 +214,29 @@ test('makeRuns: <br/> and <br /> are both recognized', () => {
   assert.ok(isBreak(makeRuns('a<br/>b', {}, cfg)[1]));
   assert.ok(isBreak(makeRuns('a<br />b', {}, cfg)[1]));
 });
+
+test('parseMarkdown: an indented fence under a list item is that item\'s code block', () => {
+  const blocks = parseMarkdown('1. one\n2. two:\n   ```sql\n   SELECT 1\n     FROM dual;\n   ```\n3. three');
+  const types = blocks.map(b => b.type);
+  assert.deepEqual(types, ['numbered', 'numbered', 'codeblock', 'numbered']);
+  assert.equal(blocks[1].text, 'two:');
+  assert.equal(blocks[2].lang, 'sql');
+  assert.equal(blocks[2].code, 'SELECT 1\n  FROM dual;');
+  assert.equal(blocks[2].listLevel, 0);
+});
+
+test('parseMarkdown: an indented fence with no list item before it is a plain code block', () => {
+  const blocks = parseMarkdown('Text\n\n  ```\n  x\n  ```');
+  const code = blocks.find(b => b.type === 'codeblock');
+  assert.equal(code.code, 'x');
+  assert.equal(code.listLevel, undefined);
+});
+
+test('parseMarkdown: a ``` line indented deeper than the opening fence is code, not the close', () => {
+  const blocks = parseMarkdown('```md\n    ```\n```');
+  assert.equal(blocks[0].code, '    ```');
+});
+
+test('parseMarkdown: a numbered item keeps the number the author wrote', () => {
+  assert.deepEqual(parseMarkdown('1. a\n7. b').map(b => b.num), [1, 7]);
+});

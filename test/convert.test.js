@@ -295,3 +295,32 @@ test('convert: an unreadable image in a table cell warns instead of throwing', a
   const { warnings } = await convert(md, { baseDir: new URL('.', import.meta.url).pathname });
   assert.equal(warnings.filter(w => w.type === 'image').length, 1);
 });
+
+const numIds = xml => [...xml.matchAll(/<w:numId w:val="(\d+)"\/>/g)].map(m => m[1]);
+
+test('convert: a code block indented under a list item keeps the list counting', async () => {
+  const xml = await documentXml((await convert('1. one\n2. two:\n   ```sql\n   SELECT 1;\n   ```\n3. three')).buffer);
+  const ids = numIds(xml);
+  assert.equal(ids.length, 3);
+  assert.equal(new Set(ids).size, 1, 'all three items share one list');
+  assert.ok(xml.includes('SELECT 1;'));
+  assert.ok(!/```|&lt;br&gt;/.test(xml), 'no fence or escaped <br> leaks into item text');
+});
+
+test('convert: a list whose first item is N starts counting at N', async () => {
+  const { buffer } = await convert('1. a\n2. b\n3. c\n```\ncode\n```\n4. d\n5. e');
+  const zip = await JSZip.loadAsync(buffer);
+  const numbering = await zip.file('word/numbering.xml').async('string');
+  const ids = numIds(await documentXml(buffer));
+  assert.equal(ids[3], ids[4]);
+  assert.notEqual(ids[2], ids[3]);
+  const num = numbering.match(new RegExp(`<w:num w:numId="${ids[3]}">[\\s\\S]*?</w:num>`))[0];
+  assert.match(num, /<w:startOverride w:val="4"\/>/);
+});
+
+test('convert: a list written 1, 1, 1 after a code block still starts at 1', async () => {
+  const { buffer } = await convert('1. a\n```\ncode\n```\n1. b');
+  const zip = await JSZip.loadAsync(buffer);
+  const numbering = await zip.file('word/numbering.xml').async('string');
+  assert.ok(!/<w:startOverride w:val="[2-9]/.test(numbering));
+});

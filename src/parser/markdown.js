@@ -9,7 +9,8 @@ export function parseMarkdown(md) {
   const lines = md.split('\n');
   const blocks = [];
   // Tracks the active bullet list's indentation to derive nesting levels.
-  // Any structural block (code/table/heading/hr/image) resets it, ending the list context.
+  // Any structural block (code/table/heading/hr/image) resets it, ending the list context,
+  // except an indented fence that belongs to a list item.
   const listIndent = createIndentTracker();
   // Options from a `<!-- @table … -->` directive, waiting for the table that follows.
   // Blank lines may sit between the directive and its table; any other block orphans it.
@@ -75,9 +76,16 @@ export function parseMarkdown(md) {
       if (a === 'center' || a === 'right' || a === 'left' || a === 'justify') pblock.align = a;
       blocks.push(pblock); i = j + 1; continue;
     }
-    if (/^```/.test(line)) {
-      listIndent.reset();
-      const { block, next } = parseFence(lines, i);
+    const fence = line.match(/^( *)```/);
+    if (fence) {
+      const fenceIndent = fence[1].length;
+      // An indented fence after a list item (blank lines allowed in between) belongs to that
+      // item: it renders under the item's text and the list keeps counting after it.
+      const owner = fenceIndent > 0 ? lastNonBlank(blocks) : null;
+      const inList = owner && (owner.type === 'bullet' || owner.type === 'numbered');
+      if (!inList) listIndent.reset();
+      const { block, next } = parseFence(lines, i, fenceIndent);
+      if (inList) block.listLevel = owner.indent;
       // A pending `@mermaid` directive applies only to the next mermaid fence, and only
       // if nothing but blank lines sit between it and the fence (same orphan rule as @table).
       if (block.lang === 'mermaid' && pendingMermaid && blocks.slice(pendingMermaid.at).every(b => b.type === 'blank')) block.opts = pendingMermaid.opts;
@@ -118,9 +126,9 @@ export function parseMarkdown(md) {
       i++; continue;
     }
 
-    const numbered = line.match(/^(\s*)\d+\.\s+(.*)/);
+    const numbered = line.match(/^(\s*)(\d+)\.\s+(.*)/);
     if (numbered) {
-      blocks.push({ type: 'numbered', text: numbered[2].trim(), indent: Math.min(Math.floor(numbered[1].length / 4), 1) });
+      blocks.push({ type: 'numbered', text: numbered[3].trim(), num: parseInt(numbered[2], 10), indent: Math.min(Math.floor(numbered[1].length / 4), 1) });
       i++; continue;
     }
 
@@ -162,13 +170,22 @@ export function parseMarkdown(md) {
 // ── Block parsers ────────────────────────────────────────────────────────────
 
 // Fenced code block: from the opening ``` to the next ``` (or end of input).
+// An opening fence indented by N spaces strips up to N leading spaces from each code line,
+// and its closing fence may be indented by up to N spaces; a ``` line indented deeper is code.
 // Returns the block and the line index just past the closing fence.
-function parseFence(lines, i) {
-  const lang = lines[i].slice(3).trim();
+function parseFence(lines, i, indent = 0) {
+  const lang = lines[i].trim().slice(3).trim();
+  const close = new RegExp(`^ {0,${indent}}\`\`\``);
+  const strip = new RegExp(`^ {0,${indent}}`);
   const code = [];
   let j = i + 1;
-  while (j < lines.length && !/^```/.test(lines[j])) code.push(lines[j++]);
+  while (j < lines.length && !close.test(lines[j])) code.push(lines[j++].replace(strip, ''));
   return { block: { type: 'codeblock', lang, code: code.join('\n') }, next: j + 1 };
+}
+
+function lastNonBlank(blocks) {
+  for (let k = blocks.length - 1; k >= 0; k--) if (blocks[k].type !== 'blank') return blocks[k];
+  return null;
 }
 
 // Blockquote: consecutive lines starting with `>`. Strip the `>` and one optional space

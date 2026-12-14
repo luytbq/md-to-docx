@@ -4,6 +4,13 @@ import { PNG } from 'pngjs';
 import { sliceTall, pngDims, trimWhitespace } from '../src/mermaid.js';
 import { forcedDims, mermaidOpts } from '../src/renderer/mermaid.js';
 import { parseMarkdown } from '../src/parser/markdown.js';
+import { convert } from '../src/index.js';
+import JSZip from 'jszip';
+
+async function documentXml(buffer) {
+  const zip = await JSZip.loadAsync(buffer);
+  return zip.file('word/document.xml').async('string');
+}
 
 const MMD = '```mermaid\ngraph LR\nA-->B\n```';
 const mermaidBlock = md => parseMarkdown(md).find(b => b.type === 'codeblock' && b.lang === 'mermaid');
@@ -113,7 +120,7 @@ test('forcedDims: height-only preserves aspect ratio', () => {
 
 test('mermaidOpts: parses width/height as px ints', () => {
   const warnings = [];
-  assert.deepEqual(mermaidOpts({ width: '400', height: '300' }, warnings), { forceW: 400, forceH: 300 });
+  assert.deepEqual(mermaidOpts({ width: '400', height: '300' }, warnings), { forceW: 400, forceH: 300, fitPage: false });
   assert.equal(warnings.length, 0);
 });
 
@@ -123,4 +130,35 @@ test('mermaidOpts: warns on an unknown option and a non-integer value', () => {
   assert.equal(forceW, null);
   assert.equal(forceH, null);
   assert.equal(warnings.filter(w => w.type === 'mermaid').length, 2);
+});
+
+test('mermaidOpts: fit=page is accepted, any other fit value warns', () => {
+  const warnings = [];
+  assert.equal(mermaidOpts({ fit: 'page' }, warnings).fitPage, true);
+  assert.equal(warnings.length, 0);
+  assert.equal(mermaidOpts({ fit: 'width' }, warnings).fitPage, false);
+  assert.match(warnings[0].message, /invalid @mermaid fit="width"/);
+});
+
+test('parseMarkdown: @mermaid fit=page reaches the mermaid block', () => {
+  assert.deepEqual(mermaidBlock(`<!-- @mermaid fit=page -->\n${MMD}`).opts, { fit: 'page' });
+});
+
+// A 40-node vertical chain is far taller than an A4 text area even at the min-font floor.
+const TALL = '```mermaid\nflowchart TD\n' + Array.from({ length: 40 }, (_, i) => `  N${i} --> N${i + 1}`).join('\n') + '\n```';
+const imageHeightsCm = xml => [...xml.matchAll(/<wp:extent cx="\d+" cy="(\d+)"/g)].map(m => Number(m[1]) / 360000);
+
+test('convert: a diagram still taller than the page warns, and fit=page shrinks it onto one page', async t => {
+  const plain = await convert(TALL);
+  if (plain.warnings.some(w => /render|mmdc|failed/i.test(w.message) && w.type === 'mermaid' && !/tall/.test(w.message)))
+    return t.skip('mermaid renderer unavailable');
+  const tall = plain.warnings.filter(w => w.type === 'mermaid');
+  assert.equal(tall.length, 1);
+  assert.match(tall[0].message, /taller than the 25\.7 cm page text area/);
+  assert.match(tall[0].message, /fit=page/);
+  assert.ok(imageHeightsCm(await documentXml(plain.buffer))[0] > 25.7);
+
+  const fitted = await convert(`<!-- @mermaid fit=page -->\n${TALL}`);
+  assert.equal(fitted.warnings.filter(w => w.type === 'mermaid').length, 0);
+  assert.ok(imageHeightsCm(await documentXml(fitted.buffer))[0] <= 25.7);
 });

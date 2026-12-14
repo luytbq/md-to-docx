@@ -58,13 +58,15 @@ and `space_after` (pt). `heading.line_spacing` is shared by all levels unless a 
 | `@header` / `@footer` | Running header/footer, 3 zones | `<!-- @footer center="Page {page} of {pages}" skip_on_first_page=true -->` |
 | `@pagebreak` | Hard page break | `<!-- @pagebreak -->` |
 | `@style` | Inline / block run styling | see below |
-| `@table` | Options for the next table | `<!-- @table header=false -->` |
-| `@mermaid` | Size (px) for the next diagram | `<!-- @mermaid width=400 -->` |
+| `@table` | Options for the next table | `<!-- @table header=false -->`, `<!-- @table widths=30,70 -->` |
+| `@mermaid` | Size (px) or page fit for the next diagram | `<!-- @mermaid width=400 -->`, `<!-- @mermaid fit=page -->` |
 | `@toc` | Native Word table of contents | `<!-- @toc levels=1-3 -->` |
 
 `@table` on the line above a table (blank lines in between are OK; any other block orphans it)
 styles that table only. `header=false` (or bare `no_header`) renders the first row as a regular
-body row — no bold/header fill — for key/value-style tables. Unknown options emit a `table` warning.
+body row — no bold/header fill — for key/value-style tables. `widths=30,70` fixes column widths as
+relative weights (one positive number per column) when the auto split starves a long text column.
+Unknown options, or a bad `widths`, emit a `table` warning.
 
 `@toc` inserts a real Word TOC field at its position (`levels=N` or `N-M`, default `1-3`;
 `hyperlink=false` to disable links). Write the TOC title yourself with a `@style` line, **not** a
@@ -98,7 +100,10 @@ Shorthand: `<mark>text</mark>` = yellow highlight (same as `highlight=yellow`).
   table cells, bold/italic spans, link labels, and header/footer.
 - `{page}` / `{pages}` — page-number fields **in header/footer only**; literal in body.
 - Inside inline code `` `{doc.title}` `` they are **not** expanded (verbatim).
-- Unknown refs stay literal and emit a `var` warning (so typos are caught).
+- Only those names are variables. Any other `{word}` (`/shops/{shop}`, `topic_{group_id}`,
+  `{{x}}`) prints as written with no warning, so keep real placeholders as they are.
+- An unresolved `{doc.*}`/`{vars.*}` stays literal and emits a `var` warning (so typos are caught).
+- `\{doc.title\}` prints the braces literally instead of expanding.
 
 ## Standard Markdown + parser gotchas
 
@@ -114,11 +119,14 @@ Watch out — these differ from CommonMark:
   item is appended to that item **on a new line** (the newline becomes a hard line break, not a space;
   no blank line between).
 - **List nesting caps at level 2**; indent is relative (2- or 4-space schemes both work). Any
-  heading/code/table/quote/image/HR resets the list.
+  heading/unindented code/table/quote/image/HR resets the list.
+- **Code inside a list item:** indent the fence (3 spaces under `1.`). It renders under the item
+  and the list keeps counting after it. An unindented fence ends the list.
 - **A line starting with `<!--` is consumed as a comment/directive** and won't render as text
   (except a line-starting inline `@style`, which falls through). Mid-line comments are *not* stripped.
 - **Escape `\|` inside table cells.** Use `<br>` for a line break inside a cell or a styled span.
-- Consecutive numbered lists restart at 1 when separated by a paragraph.
+- Consecutive numbered lists restart at 1 when separated by a paragraph. A list starts at the
+  number of its first item (CommonMark), so write `4.` after an interrupting block to continue.
 - **One blank line right after a heading is dropped** (no extra empty paragraph below it; disable via
   `heading.skip_blank_after: false`). The blank line after a `@pagebreak` is always dropped.
 
@@ -126,7 +134,9 @@ Watch out — these differ from CommonMark:
 
 A ```` ```mermaid ```` fenced block renders to an image. Quote node labels containing special
 characters. If rendering fails (bad syntax, or `mmdc`/Chromium unavailable) it degrades to a code
-block and emits a `mermaid` warning. Pass `--split-tall-mermaid` for diagrams taller than a page.
+block and emits a `mermaid` warning. A diagram still taller than a page at the `min_font_pt` floor
+emits a `mermaid` warning: fix it with `<!-- @mermaid fit=page -->` (shrink onto one page, text may
+get small), a `height=…`, or `--split-tall-mermaid` (slice into page-height images).
 Put `<!-- @mermaid width=400 -->` (px; `width` and/or `height`) on the line above a block to force
 its size, overriding the auto font-scaling; one dimension keeps the aspect ratio.
 

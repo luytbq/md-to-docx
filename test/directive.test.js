@@ -158,6 +158,26 @@ test('makeRuns: unknown variable stays literal and warns', () => {
   assert.equal(ctx.warnings.filter(w => w.type === 'var').length, 1);
 });
 
+test('makeRuns: braces around a non-variable name stay literal without a warning', () => {
+  const ctx = { vars: { doc: {}, vars: {} }, warnings: [] };
+  const text = '/shops/{shop}/apps/{app} topic_{group_id} http://{host}:{port} {{shop}}';
+  assert.equal(joinText(makeRuns(text, {}, cfg, ctx)), text);
+  assert.equal(ctx.warnings.length, 0);
+});
+
+test('makeRuns: an unresolved {vars.*} or {doc.*} name still warns', () => {
+  const ctx = { vars: { doc: {}, vars: {} }, warnings: [] };
+  assert.equal(joinText(makeRuns('{vars.missing}', {}, cfg, ctx)), '{vars.missing}');
+  assert.equal(ctx.warnings.filter(w => w.type === 'var').length, 1);
+});
+
+test('makeRuns: \\{ and \\} print a literal brace, so a variable can be written out verbatim', () => {
+  const ctx = { vars: { doc: { title: 'Hello' } }, warnings: [] };
+  assert.equal(joinText(makeRuns('\\{doc.title\\} and \\{shop\\}', {}, cfg, ctx)), '{doc.title} and {shop}');
+  assert.equal(joinText(makeRuns('**\\{doc.title\\}**', {}, cfg, ctx)), '{doc.title}');
+  assert.equal(ctx.warnings.length, 0);
+});
+
 test('makeRuns: {page}/{pages} stay literal in body (header/footer fields only)', () => {
   const ctx = { vars: {}, warnings: [] };
   assert.equal(joinText(makeRuns('p {page}/{pages}', {}, cfg, ctx)), 'p {page}/{pages}');

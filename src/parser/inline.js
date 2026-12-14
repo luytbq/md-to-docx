@@ -18,6 +18,7 @@ const INLINE_RE = new RegExp([
   /`(?<code>[^`]+)`/,                                     // `inline code`
   /\[(?<linkText>[^\]]+)\]\((?<url>https?:\/\/[^)]+)\)/,  // [text](https://…)
   /\[(?<anchorText>[^\]]+)\]\((?<anchor>#[^)]+)\)/,       // [text](#heading)
+  /\\(?<escBrace>[{}])/,                                  // \{ \} → literal brace
   /\{(?<var>[a-zA-Z_][\w.]*)\}/,                          // {variable} / {doc.title}
 ].map(piece => piece.source).join('|'), 'g');
 
@@ -77,6 +78,8 @@ export function makeRuns(text, base = {}, cfg, ctx = {}) {
       runs.push(new TextRun({ text: g.code, font: cfg.inlineCode.font, size: (cfg.inlineCode.size || cfg.body.size) * 2, color: cfg.inlineCode.color }));
     else if (g.url != null)
       runs.push(externalLink(substituteVars(g.linkText, ctx), g.url, base, cfg));
+    else if (g.escBrace != null)
+      runs.push(plain(g.escBrace));
     else if (g.var != null)
       runs.push(plain(resolveVarToken(g.var, m[0], ctx)));
     else
@@ -97,14 +100,21 @@ function expandSelfCloseStyle(text) {
   return text.slice(0, m.index) + open + text.slice(m.index + m[0].length) + '<!-- /style -->';
 }
 
+// Only these names are variable references. Technical prose is full of other `{name}`
+// text (path parameters, topic and log templates), which must print as-is without a warning.
+export function isVarName(name) {
+  return /^(doc|vars)\./.test(name) || ['date', 'now', 'page', 'pages'].includes(name);
+}
+
 // Resolve a `{path}` variable token to its string value. `page`/`pages` are page-number
 // fields that only have meaning in a header/footer, so in body text they stay literal.
-// An unknown variable is left literal and pushes a `var` warning.
+// An unresolved variable name stays literal and pushes a `var` warning; any other name
+// stays literal silently.
 function resolveVarToken(name, literal, ctx) {
   if (name === 'page' || name === 'pages') return literal;
   const v = resolveVar(ctx.vars, name);
   if (v !== undefined) return String(v);
-  ctx.warnings?.push({ type: 'var', message: `unknown variable {${name}}` });
+  if (isVarName(name)) ctx.warnings?.push({ type: 'var', message: `unknown variable {${name}}` });
   return literal;
 }
 
@@ -113,8 +123,8 @@ function resolveVarToken(name, literal, ctx) {
 // literal (silently — the standalone-token path is responsible for warnings).
 function substituteVars(text, ctx) {
   if (!text || text.indexOf('{') === -1) return text;
-  return text.replace(/\{([a-zA-Z_][\w.]*)\}/g, (lit, name) =>
-    (name === 'page' || name === 'pages') ? lit : (resolveVar(ctx.vars, name) ?? lit));
+  return text.replace(/\\([{}])|\{([a-zA-Z_][\w.]*)\}/g, (lit, esc, name) =>
+    esc ? esc : (name === 'page' || name === 'pages') ? lit : (resolveVar(ctx.vars, name) ?? lit));
 }
 
 // Colored, underlined text used as the clickable label of a link.

@@ -146,8 +146,26 @@ A right-aligned, red note
 - **Lazy continuation:** a plain line directly after a list item is appended to
   that item on a new line (the newline becomes a hard line break, not a space).
 - **Numbered lists restart at 1.** Any real content block (paragraph, heading,
-  table, …) between two numbered lists starts a fresh sequence; blank lines and
-  nested bullets do not break it.
+  table, unindented code, …) between two numbered lists starts a fresh sequence;
+  blank lines and nested bullets do not break it.
+- **A list starts at the number of its first item**, as in CommonMark. Write `4.`
+  after an interrupting block to carry on counting from 4. A list whose first item
+  is `1.` starts at 1, so `1.` `1.` `1.` lazy numbering still works. Only the
+  first item's number matters; later ones are counted by Word.
+- **Code inside an item:** indent the fence (any number of spaces, typically 3 for
+  `1.` items) and it becomes part of the item above it. It renders aligned under
+  the item's text, and the list keeps counting after it. Blank lines may sit
+  between the item and the fence. The same indentation is stripped from the code
+  lines, and the closing fence may be indented up to the opening fence's depth.
+
+  ````markdown
+  1. Deploy the service.
+  2. Run this query:
+     ```sql
+     SELECT 1 FROM dual;
+     ```
+  3. Run the refresh job.
+  ````
 
 ### 2.6 Tables
 
@@ -187,6 +205,18 @@ A right-aligned, red note
   | Status | OK    |
   ```
 
+- `widths=30,70` fixes column widths as relative weights, one positive number
+  per column, instead of the content‑based allocation. Use it when a short
+  label column steals room from a long text column. A wrong count, or a zero,
+  negative or non‑numeric weight, emits a `table` warning and falls back to the
+  automatic widths.
+
+  ```markdown
+  <!-- @table widths=30,70 -->
+  | Component | Change |
+  |-----------|--------|
+  ```
+
   Unknown options (or a `header` value other than true/false) emit a `table`
   warning and are ignored.
 
@@ -216,9 +246,12 @@ graph TD
 
 Mermaid blocks are rendered to PNG and embedded as images. Text is normalized so
 every diagram shows at roughly `mermaid.font_size` pt for a consistent look. A
-diagram taller than one page is shrunk to fit (down to `mermaid.min_font_pt`); the
-`--split-tall-mermaid` CLI flag slices it into page‑height images at full size
-instead. If rendering is unavailable, the block falls back to a plain code block
+diagram taller than one page is shrunk to fit, but never below `mermaid.min_font_pt`;
+if it is still taller than the page at that floor, it overflows the page and a
+`mermaid` warning gives its height and the remedies: `<!-- @mermaid fit=page -->`
+(or `height=…`) for that diagram, or the `--split-tall-mermaid` CLI flag, which
+slices it into page‑height images at full size. Setting `mermaid.min_font_pt: 0`
+makes every diagram prefer one page over the font floor. If rendering is unavailable, the block falls back to a plain code block
 and a `mermaid` warning is emitted. Tuning keys: [`mermaid`](#mermaid).
 
 **Per‑diagram size** — an `<!-- @mermaid … -->` comment on the line(s) right
@@ -236,6 +269,9 @@ graph LR
 
 - `width=…` and/or `height=…`, in px. Give one and the other scales to preserve
   the aspect ratio; give both for an exact (possibly distorted) size.
+- `fit=page` keeps the automatic font scaling but drops the `min_font_pt` floor for
+  this diagram, so a tall diagram always shrinks onto one page (text may get
+  small). It wins over `--split-tall-mermaid` for that diagram.
 - A forced diagram still taller than one page is shrunk to fit the page height, so
   layout never breaks. Width is not capped, so a large forced size (or a `height`
   on a very wide diagram) can overflow the content width.
@@ -347,8 +383,8 @@ Directive summary:
 | `@header` / `@footer` | inline or block | running header / footer | [3.4](#34-header--footer--running-header--footer) |
 | `@pagebreak` | inline | page break | [3.5](#35-pagebreak) |
 | `@toc` | inline | native Word table of contents | [3.7](#37-toc--table-of-contents) |
-| `@table` | inline | per-table options (e.g. `header=false`) | [2.6](#26-tables) |
-| `@mermaid` | inline | per-diagram size in px (e.g. `width=400`) | [2.8](#28-mermaid-diagrams) |
+| `@table` | inline | per-table options (e.g. `header=false`, `widths=30,70`) | [2.6](#26-tables) |
+| `@mermaid` | inline | per-diagram size in px or page fit (e.g. `width=400`, `fit=page`) | [2.8](#28-mermaid-diagrams) |
 
 Variable references (`{doc.title}`, `{vars.x}`, `{date}`, …) work anywhere — see
 [§3.6](#36-variables).
@@ -578,9 +614,13 @@ Version {vars.version}, prepared by {doc.author} on {date}.
 
 - A `{path}` that resolves to a scalar is replaced by its value; markdown around it
   (e.g. `*{doc.title}*`) still applies.
-- An **unknown** variable is left literal and emits a `var` warning — useful for
-  catching typos. (So a literal `{word}` in prose will warn; wrap it in inline code to
-  silence it.)
+- Only `{doc.*}`, `{vars.*}`, `{date}`, `{now}`, `{page}` and `{pages}` are
+  variables. Any other `{word}` (path parameters such as `/shops/{shop}`, topic or
+  log templates, `{{x}}`) prints as written, with no warning.
+- An **unresolved** variable (e.g. a typo in `{vars.verison}`) is left literal and
+  emits a `var` warning.
+- `\{` and `\}` print a literal brace, so `\{doc.title\}` shows `{doc.title}`
+  instead of the title.
 - Variables are **not** expanded inside inline code (`` `{doc.title}` ``) or fenced
   code blocks — code is verbatim.
 
@@ -819,7 +859,7 @@ text; set `quote.border.color` for a left bar or `quote.fill` for a shaded box.
 | `mermaid.render_scale` | number | `2` | Render PNG at N× resolution (`mmdc -s`). |
 | `mermaid.base_font_px` | number (px) | `16` | Mermaid's base font at scale 1. |
 | `mermaid.font_size` | number (pt) | `9.5` | Target on‑page text size for every diagram; `0` = follow `body.size`. |
-| `mermaid.min_font_pt` | number (pt) | `7.5` | Floor when shrinking a tall diagram. |
+| `mermaid.min_font_pt` | number (pt) | `7.5` | Floor when shrinking a tall diagram. `0` lets every diagram shrink onto one page. |
 | `mermaid.fit_page` | bool | `true` | Shrink a too‑tall diagram to fit one page. |
 | `mermaid.fit_tolerance` | number | `0.06` | Slack before slicing (absorbs render jitter). |
 

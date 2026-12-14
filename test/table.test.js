@@ -111,3 +111,28 @@ test('@table: invalid header value warns and keeps the header', async () => {
   assert.ok(/<w:b\/>/.test(xml), 'header stays styled');
   assert.equal(warnings.filter(w => w.type === 'table').length, 1);
 });
+
+const LONG2 = '| Label | Text |\n|---|---|\n| ' + 'x'.repeat(60) + ' | ' + 'y'.repeat(60) + ' |';
+const gridOf = xml => xml.match(/<w:tblGrid>([\s\S]*?)<\/w:tblGrid>/)[1].match(/w:w="(\d+)"/g).map(s => Number(s.match(/\d+/)[0]));
+
+test('@table widths: relative weights fix the column widths and sum to the content width', async () => {
+  const { buffer, warnings } = await convert(`<!-- @table widths=30,70 -->\n${LONG2}`);
+  assert.equal(warnings.length, 0);
+  assert.deepEqual(gridOf(await documentXml(buffer)), [2891, 6747]);
+});
+
+test('@table widths: a count that does not match the columns warns and falls back to auto widths', async () => {
+  const { buffer, warnings } = await convert(`<!-- @table widths=30,70,10 -->\n${LONG2}`);
+  const w = warnings.filter(w => w.type === 'table');
+  assert.equal(w.length, 1);
+  assert.match(w[0].message, /invalid @table widths "30,70,10" \(expected 2 positive numbers\)/);
+  assert.deepEqual(gridOf(await documentXml(buffer)), columnWidths(tableBlock(LONG2), CW));
+});
+
+test('@table widths: a zero, negative or non-numeric weight warns and falls back to auto widths', async () => {
+  for (const bad of ['0,100', '-30,70', '30,abc']) {
+    const { buffer, warnings } = await convert(`<!-- @table widths=${bad} -->\n${LONG2}`);
+    assert.equal(warnings.filter(w => w.type === 'table').length, 1, bad);
+    assert.deepEqual(gridOf(await documentXml(buffer)), columnWidths(tableBlock(LONG2), CW), bad);
+  }
+});

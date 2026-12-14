@@ -29,7 +29,7 @@ export function mermaidBlockParagraphs(code, cfg, { CW, PAGE, MG }, splitTall, k
   if (trimmed) imgBuf = trimmed.buf;
   const { w, h } = trimmed ? { w: trimmed.w, h: trimmed.h } : pngDims(result.buffer);
   let imgPxW, imgPxH, sMin;
-  const { forceW, forceH } = mermaidOpts(opts, warnings);
+  const { forceW, forceH, fitPage } = mermaidOpts(opts, warnings);
   if (forceW || forceH) {
     // Explicit size (px) from `<!-- @mermaid width=… height=… -->` overrides the auto
     // font-scale + width-cap. sMin = 0 removes the font floor so the page-fit safety net
@@ -45,6 +45,8 @@ export function mermaidBlockParagraphs(code, cfg, { CW, PAGE, MG }, splitTall, k
     const fontScale = targetFontPx / (cfg.mermaid.baseFontPx * cfg.mermaid.renderScale);
     // Smallest display ratio allowed by the min-font floor (display font scales linearly with scale).
     sMin = fontScale * cfg.mermaid.minFontPt / mermaidFontPt;
+    // `fit=page` prefers one page over readable text: drop the floor for this diagram.
+    if (fitPage) sMin = 0;
     imgPxW = Math.round(w * fontScale);
     imgPxH = Math.round(h * fontScale);
     // Do not exceed content width (CW/15 = content width in px @96dpi).
@@ -75,23 +77,31 @@ export function mermaidBlockParagraphs(code, cfg, { CW, PAGE, MG }, splitTall, k
   } else {
     // No slicing: if still taller than one page, shrink (fit_page) to avoid layout breakage,
     // but never below the font floor (sMin) — overflow the page rather than make text unreadable.
-    if (imgPxH > maxH && cfg.mermaid.fitPage) {
+    if (imgPxH > maxH && (cfg.mermaid.fitPage || fitPage)) {
       const sFit = Math.max(maxH / h, sMin);
       imgPxW = Math.round(w * sFit); imgPxH = Math.round(h * sFit);
     }
     paras.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ data: imgBuf, transformation: { width: imgPxW, height: imgPxH }, type: 'png' })], spacing: { after: cfg.body.spacing.after }, pageBreakBefore: pageBreakBefore && paras.length === 0 }));
+    if (imgPxH > maxH * (1 + cfg.mermaid.fitTolerance)) {
+      const cm = px => (px * 2.54 / 96).toFixed(1);
+      warnings.push({ type: 'mermaid', message: `mermaid diagram is ${cm(imgPxH)} cm tall, taller than the ${cm(maxH)} cm page text area; `
+        + 'add <!-- @mermaid fit=page --> (or height=N) to shrink it onto one page, or use --split-tall-mermaid to slice it' });
+    }
   }
 
   if (keepMermaidText) paras.push(...mermaidCodeBlock(code, cfg));
   return { paras, tall };
 }
 
-// Read `width`/`height` (px) from a `<!-- @mermaid … -->` directive's parsed args.
-// Non-integer values and unknown keys are ignored with a `mermaid` warning.
+// Read `width`/`height` (px) and `fit=page` from a `<!-- @mermaid … -->` directive's parsed args.
+// Invalid values and unknown keys are ignored with a `mermaid` warning.
 export function mermaidOpts(opts = {}, warnings = []) {
-  let forceW = null, forceH = null;
+  let forceW = null, forceH = null, fitPage = false;
   for (const [key, val] of Object.entries(opts)) {
-    if (key === 'width' || key === 'height') {
+    if (key === 'fit') {
+      if (val === 'page') fitPage = true;
+      else warnings.push({ type: 'mermaid', message: `invalid @mermaid fit="${val}" (expected page)` });
+    } else if (key === 'width' || key === 'height') {
       const n = parseInt(val, 10);
       if (Number.isFinite(n) && n > 0) { if (key === 'width') forceW = n; else forceH = n; }
       else warnings.push({ type: 'mermaid', message: `invalid @mermaid ${key}="${val}" (expected a positive integer, px)` });
@@ -99,7 +109,7 @@ export function mermaidOpts(opts = {}, warnings = []) {
       warnings.push({ type: 'mermaid', message: `unknown @mermaid option "${key}"` });
     }
   }
-  return { forceW, forceH };
+  return { forceW, forceH, fitPage };
 }
 
 // Resolve display pixels from the source dims and an explicit width/height (px):

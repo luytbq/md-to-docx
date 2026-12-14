@@ -48,6 +48,16 @@ function blank(cfg) {
 }
 
 
+function numberingConfig(reference, start, cfg) {
+  return {
+    reference,
+    levels: [
+      { level: 0, format: LevelFormat.DECIMAL, text: '%1.', start, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: cfg.list.indentDXA, hanging: Math.round(cfg.list.indentDXA / 2) } } } },
+      { level: 1, format: LevelFormat.LOWER_LETTER, text: '%2.', alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: cfg.list.indentDXA * 2, hanging: Math.round(cfg.list.indentDXA / 2) } } } },
+    ],
+  };
+}
+
 // ── Heading numbering ────────────────────────────────────────────────────────
 // Resolve cfg.heading.numbering: clamp from/to to [1,6] (warn on out-of-range),
 // and disable numbering when from > to (warn). A numbered heading at level L maps to
@@ -189,11 +199,15 @@ export async function buildDocument(blocks, cfg, { baseDir, keepMermaidText = fa
   // header/footer token. A visible title is just normal body content the author writes.
 
   // Each separate numbered list needs its own instance so it restarts at 1 (a shared reference keeps counting up).
-  // A list stays continuous across blank lines and nested bullets; only a real content block
-  // (paragraph, heading, hr, table, code, image) breaks it → the next numbered list then resets to 1.
-  const RESETS_NUMBERING = b => !['numbered', 'blank', 'bullet'].includes(b.type);
+  // A list stays continuous across blank lines, nested bullets and code fenced inside an item; any
+  // other content block (paragraph, heading, hr, table, unindented code, image) breaks it.
+  // A list whose first top-level item is written as N (N > 1) starts counting at N, as in
+  // CommonMark; docx sets the start per reference, so each distinct N gets its own reference.
+  const RESETS_NUMBERING = b => !['numbered', 'blank', 'bullet'].includes(b.type) && b.listLevel == null;
   let numInstance = 0;
   let inNumberedList = false;
+  let numRef = 'number';
+  const numStarts = new Set();
 
   // Collapse hard page breaks onto the next renderable block so the break rides
   // on real content instead of an empty paragraph (which renders as a blank line
@@ -281,8 +295,12 @@ export async function buildDocument(blocks, cfg, { baseDir, keepMermaidText = fa
       children.push(new Paragraph({ numbering: { reference: 'bullet', level: b.indent }, children: makeRuns(b.text, {}, cfg, ctx), spacing: cfg.list.spacing, alignment: alignType(cfg.body.align), pageBreakBefore: b.pageBreakBefore }));
 
     } else if (b.type === 'numbered') {
-      if (!inNumberedList) { numInstance++; inNumberedList = true; }
-      children.push(new Paragraph({ numbering: { reference: 'number', level: b.indent, instance: numInstance }, children: makeRuns(b.text, {}, cfg, ctx), spacing: cfg.list.spacing, alignment: alignType(cfg.body.align), pageBreakBefore: b.pageBreakBefore }));
+      if (!inNumberedList) {
+        numInstance++; inNumberedList = true;
+        numRef = b.indent === 0 && b.num > 1 ? `number-${b.num}` : 'number';
+        if (numRef !== 'number') numStarts.add(b.num);
+      }
+      children.push(new Paragraph({ numbering: { reference: numRef, level: b.indent, instance: numInstance }, children: makeRuns(b.text, {}, cfg, ctx), spacing: cfg.list.spacing, alignment: alignType(cfg.body.align), pageBreakBefore: b.pageBreakBefore }));
 
     } else if (b.type === 'codeblock') {
       if (b.lang === 'mermaid') {
@@ -291,7 +309,8 @@ export async function buildDocument(blocks, cfg, { baseDir, keepMermaidText = fa
         if (tall) hasTallMermaid = true;
         children.push(...paras, blank(cfg));
       } else {
-        children.push(...codeBlock(b.lang, b.code, cfg, b.pageBreakBefore), blank(cfg));
+        const indentLeft = b.listLevel != null ? cfg.list.indentDXA * (b.listLevel + 1) : undefined;
+        children.push(...codeBlock(b.lang, b.code, cfg, b.pageBreakBefore, indentLeft), blank(cfg));
       }
 
     } else if (b.type === 'image') {
@@ -387,13 +406,8 @@ export async function buildDocument(blocks, cfg, { baseDir, keepMermaidText = fa
             style: { run: { font: cfg.body.font }, paragraph: { indent: { left: cfg.list.indentDXA * (i + 1), hanging: Math.round(cfg.list.indentDXA / 2) } } },
           })),
         },
-        {
-          reference: 'number',
-          levels: [
-            { level: 0, format: LevelFormat.DECIMAL, text: '%1.', alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: cfg.list.indentDXA, hanging: Math.round(cfg.list.indentDXA / 2) } } } },
-            { level: 1, format: LevelFormat.LOWER_LETTER, text: '%2.', alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: cfg.list.indentDXA * 2, hanging: Math.round(cfg.list.indentDXA / 2) } } } },
-          ],
-        },
+        numberingConfig('number', 1, cfg),
+        ...[...numStarts].map(n => numberingConfig(`number-${n}`, n, cfg)),
         ...(num.enabled ? [headingNumberingConfig(cfg.heading.numbering, num)] : []),
       ],
     },

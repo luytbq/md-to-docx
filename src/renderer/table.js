@@ -65,11 +65,18 @@ export function columnWidths(block, CW, { cap = 45, min = 800 } = {}) {
 
 // Per-table options from a `<!-- @table … -->` directive. `header=false` (or the bare
 // `no_header` flag) renders the first row as a body row instead of a styled header.
+// `widths=30,70` fixes column widths as relative weights (one number per column),
+// overriding the content-based allocation.
 function tableOpts(block, ctx) {
   const opts = block.opts ?? {};
   let noHeader = false;
+  let widths = null;
   for (const [key, val] of Object.entries(opts)) {
-    if (key === 'header' || key === 'no_header') {
+    if (key === 'widths') {
+      const parts = String(val).split(',').map(Number);
+      if (parts.length === block.headers.length && parts.every(n => Number.isFinite(n) && n > 0)) widths = parts;
+      else ctx.warnings?.push({ type: 'table', message: `invalid @table widths "${val}" (expected ${block.headers.length} positive numbers)` });
+    } else if (key === 'header' || key === 'no_header') {
       const off = key === 'no_header' ? val === true : /^(false|no|0)$/i.test(String(val));
       if (off) noHeader = true;
       else if (key === 'header' && !/^(true|yes|1)$/i.test(String(val)))
@@ -78,15 +85,22 @@ function tableOpts(block, ctx) {
       ctx.warnings?.push({ type: 'table', message: `unknown @table option "${key}"` });
     }
   }
-  return { noHeader };
+  return { noHeader, widths };
+}
+
+function fixedWidths(weights, CW) {
+  const total = weights.reduce((a, b) => a + b, 0);
+  const widths = weights.map(w => Math.round(w / total * CW));
+  widths[widths.length - 1] += CW - widths.reduce((a, b) => a + b, 0);
+  return widths;
 }
 
 export function mdTable(block, cfg, CW, ctx = {}, pageBreakBefore = false) {
   const cols = block.headers.length;
-  const widths = columnWidths(block, CW);
+  const { noHeader, widths: fixed } = tableOpts(block, ctx);
+  const widths = fixed ? fixedWidths(fixed, CW) : columnWidths(block, CW);
   const fontSize = Math.max(8, cfg.table.bodySize - Math.floor(Math.max(0, cols - 3) / 2));
   const BORDERS = borders(cfg);
-  const { noHeader } = tableOpts(block, ctx);
   const bodyRows = noHeader ? [block.headers, ...block.rows] : block.rows;
   // Body fill: a uniform `table.body.background` wins; otherwise fall back to optional zebra striping.
   const rowFill = ri => cfg.table.bodyFill || (ri % 2 === 0 ? cfg.table.oddFill : cfg.table.evenFill);

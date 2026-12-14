@@ -13,8 +13,9 @@ directives. No build step, no global tools.
 - **Directive system** (`<!-- @… -->`) for everything else: `@config` for
   document styling, `@style` for inline run styling, `@header`/`@footer` for
   running headers/footers, `@pagebreak` for page breaks, `@table` for
-  per-table options (e.g. `header=false` for headerless tables), `@toc` for
-  a native Word table of contents.
+  per-table options (`header=false` for headerless tables, `widths=30,70` for
+  fixed relative column widths), `@mermaid` for per-diagram size or
+  `fit=page`, `@toc` for a native Word table of contents.
 - **Variables** — declare metadata/custom values (`@doc`, `vars:`) and reference
   them as `{doc.title}`, `{vars.version}`, `{page}`, `{date}` anywhere in the document.
 - **CLI and programmatic API**, both returning structured warnings.
